@@ -86,11 +86,10 @@ object AssistantBrain {
 
     private fun redactSensitive(input: String): String {
         return input
-            .replace(Regex("\b\d{4}[ -]?\d{4}[ -]?\d{4}\b"), "[ID_REDACTED]")
-            .replace(Regex("\b\d{10,16}\b"), "[NUM_REDACTED]")
-            .replace(Regex("\b(?:otp|pin)\s*\d{4,6}\b", RegexOption.IGNORE_CASE), "[SECRET_REDACTED]")
+                     .replace(Regex("\\b\\d{4}[ -]?\\d{4}[ -]?\\d{4}\\b"), "[ID_REDACTED]")
+            .replace(Regex("\\b\\d{10,16}\\b"), "[NUM_REDACTED]")
+            .replace(Regex("\\b(?:otp|pin)\\s*\\d{4,6}\\b", RegexOption.IGNORE_CASE), "[SECRET_REDACTED]")
     }
-
     fun askAndAct(context: Context, rawUserText: String, onDone: () -> Unit = {}) {
         onLogUpdate?.invoke("You: $rawUserText")
         val safeText = redactSensitive(rawUserText)
