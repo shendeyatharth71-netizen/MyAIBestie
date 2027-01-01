@@ -24,12 +24,8 @@ import java.net.URL
 object OfflineVoiceEngine {
     private const val TAG = "OfflineVoiceEngine"
 
-    private const val HI_ONNX_URL =
-        "https://huggingface.co/rhasspy/piper-voices/resolve/main/hi/hi_IN/priyamvada/medium/hi_IN-priyamvada-medium.onnx"
-    private const val HI_JSON_URL =
-        "https://huggingface.co/rhasspy/piper-voices/resolve/main/hi/hi_IN/priyamvada/medium/hi_IN-priyamvada-medium.onnx.json"
-    private const val ESPEAK_DATA_URL =
-        "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/espeak-ng-data.tar.bz2"
+    private const val HI_BUNDLE_URL =
+        "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-hi_IN-priyamvada-medium.tar.bz2"
     private const val EN_BUNDLE_URL =
         "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-en_US-amy-low.tar.bz2"
 
@@ -49,7 +45,7 @@ object OfflineVoiceEngine {
 
     fun isModelInstalled(context: Context, langKey: String): Boolean {
         val dir = getModelDir(context, langKey)
-        return File(dir, "model.onnx").exists() &&
+        return File(dir, ".sherpa_ok").exists() && File(dir, "model.onnx").exists() &&
                File(dir, "tokens.txt").exists() &&
                File(dir, "espeak-ng-data").isDirectory
     }
@@ -98,27 +94,34 @@ object OfflineVoiceEngine {
                 if (dir.exists()) dir.deleteRecursively()
                 dir.mkdirs()
 
-                if (langKey == "hi") {
-                    mainHandler.post { onProgress("Downloading Hindi voice (1/3)...") }
-                    val onnxFile = File(dir, "model.onnx")
-                    downloadFile(HI_ONNX_URL, onnxFile) { pct ->
-                        mainHandler.post { onProgress("Hindi voice: $pct%") }
+                run {
+                    val isHi = langKey == "hi"
+                    val label = if (isHi) "Hindi" else "English"
+                    val url = if (isHi) HI_BUNDLE_URL else EN_BUNDLE_URL
+                    mainHandler.post { onProgress("Downloading $label voice...") }
+                    val tarFile = File(dir, if (isHi) "hi_priyamvada.tar.bz2" else "en_amy.tar.bz2")
+                    downloadFile(url, tarFile) { pct ->
+                        mainHandler.post { onProgress("$label voice: $pct%") }
                     }
-
-                    mainHandler.post { onProgress("Downloading voice config (2/3)...") }
-                    val jsonFile = File(dir, "model.onnx.json")
-                    downloadFile(HI_JSON_URL, jsonFile) { }
-                    writeTokensFromJson(jsonFile, File(dir, "tokens.txt"))
-
-                    mainHandler.post { onProgress("Downloading speech data (3/3)...") }
-                    val tarFile = File(dir, "espeak-ng-data.tar.bz2")
-                    downloadFile(ESPEAK_DATA_URL, tarFile) { pct ->
-                        mainHandler.post { onProgress("Speech data: $pct%") }
-                    }
-                    mainHandler.post { onProgress("Extracting speech data...") }
-                    extractTarBz2(tarFile, dir)
+                    mainHandler.post { onProgress("Extracting $label voice...") }
+                    val tmpDir = File(dir, "tmp_extract")
+                    tmpDir.mkdirs()
+                    extractTarBz2(tarFile, tmpDir)
                     tarFile.delete()
-                } else {
+
+                    val inner = tmpDir.listFiles()?.firstOrNull { it.isDirectory } ?: tmpDir
+                    val onnxSrc = inner.listFiles()?.firstOrNull { it.name.endsWith(".onnx") }
+                    val tokensSrc = File(inner, "tokens.txt")
+                    val espeakSrc = File(inner, "espeak-ng-data")
+                    if (onnxSrc == null || !tokensSrc.exists() || !espeakSrc.isDirectory) {
+                        throw IllegalStateException("Voice bundle missing required files")
+                    }
+                    onnxSrc.copyTo(File(dir, "model.onnx"), overwrite = true)
+                    tokensSrc.copyTo(File(dir, "tokens.txt"), overwrite = true)
+                    espeakSrc.copyRecursively(File(dir, "espeak-ng-data"), overwrite = true)
+                    tmpDir.deleteRecursively()
+                }
+                if (false) {
                     mainHandler.post { onProgress("Downloading English voice...") }
                     val tarFile = File(dir, "en_amy.tar.bz2")
                     downloadFile(EN_BUNDLE_URL, tarFile) { pct ->

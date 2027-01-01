@@ -3,9 +3,11 @@ package com.yourapp.assistant
 import android.Manifest
 import android.animation.ObjectAnimator
 import android.animation.PropertyValuesHolder
+import android.app.Dialog
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
+import android.graphics.drawable.ColorDrawable
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
@@ -14,6 +16,8 @@ import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.view.Gravity
 import android.view.View
+import android.view.ViewGroup
+import android.view.Window
 import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
 import android.widget.EditText
@@ -37,12 +41,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnTalk: TextView
     private lateinit var orbRing: View
     private lateinit var btnHdVoice: TextView
-    private lateinit var btnVoiceMatch: TextView
-    private lateinit var btnSetDefault: TextView
-    private lateinit var btnLang: TextView
-    private lateinit var btnIncognito: TextView
-    private lateinit var btnWake: TextView
-    private lateinit var btnAccessibility: TextView
+    private lateinit var btnSettings: TextView
     private lateinit var chipRow: LinearLayout
     private lateinit var etMessage: EditText
     private lateinit var btnSend: TextView
@@ -50,7 +49,11 @@ class MainActivity : AppCompatActivity() {
     private var speechRecognizer: SpeechRecognizer? = null
     private var pulseAnim: ObjectAnimator? = null
     private var langIndex = 0
-    private val langs = listOf(Pair("en-IN", "EN"), Pair("hi-IN", "HI"), Pair("mr-IN", "MR"))
+    private val langs = listOf(
+        Pair("en-IN", "English (IN)"),
+        Pair("hi-IN", "Hindi (IN)"),
+        Pair("mr-IN", "Marathi (IN)")
+    )
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -73,12 +76,7 @@ class MainActivity : AppCompatActivity() {
         btnTalk = findViewById(R.id.btnTalk)
         orbRing = findViewById(R.id.orbRing)
         btnHdVoice = findViewById(R.id.btnHdVoice)
-        btnVoiceMatch = findViewById(R.id.btnVoiceMatch)
-        btnSetDefault = findViewById(R.id.btnSetDefault)
-        btnLang = findViewById(R.id.btnLang)
-        btnIncognito = findViewById(R.id.btnIncognito)
-        btnWake = findViewById(R.id.btnWake)
-        btnAccessibility = findViewById(R.id.btnAccessibility)
+        btnSettings = findViewById(R.id.btnSettings)
         chipRow = findViewById(R.id.chipRow)
         etMessage = findViewById(R.id.etMessage)
         btnSend = findViewById(R.id.btnSend)
@@ -97,71 +95,19 @@ class MainActivity : AppCompatActivity() {
         AssistantBrain.onSpeakDone = {
             runOnUiThread {
                 stopOrbPulse()
-                tvStatus.text = "● Ready for you"
+                tvStatus.text = "● Ready"
             }
         }
 
         setupSpeechRecognizer()
-
-
-        refreshVoiceMatchButton()
-        btnVoiceMatch.setOnClickListener {
-            if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-                requestNeededPermissions()
-                return@setOnClickListener
-            }
-            speechRecognizer?.cancel()
-            AssistantBrain.stopSpeaking()
-            if (!VoiceMatchManager.isEnrolled(this)) {
-                tvStatus.text = "Say 'Hey Bestie' (recording 2.6s)..."
-                btnVoiceMatch.text = "Listening…"
-                VoiceMatchManager.enroll(this) { ok, msg ->
-                    refreshVoiceMatchButton()
-                    tvStatus.text = if (ok) "● Voice Match ON" else "● Ready for you"
-                    Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
-                }
-            } else {
-                tvStatus.text = "Testing Voice Match (2.2s)..."
-                btnVoiceMatch.text = "Listening…"
-                VoiceMatchManager.verifyNow(this) { matched, pct, msg ->
-                    refreshVoiceMatchButton()
-                    tvStatus.text = if (matched) "● Voice matched ($pct%)" else "● No match ($pct%)"
-                    Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
-                }
-            }
-        }
-        btnVoiceMatch.setOnLongClickListener {
-            if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-                requestNeededPermissions()
-                return@setOnLongClickListener true
-            }
-            speechRecognizer?.cancel()
-            AssistantBrain.stopSpeaking()
-            tvStatus.text = "Re-enrolling Voice Match (2.6s)..."
-            btnVoiceMatch.text = "Listening…"
-            VoiceMatchManager.enroll(this) { ok, msg ->
-                refreshVoiceMatchButton()
-                tvStatus.text = if (ok) "● Voice Match updated" else "● Ready for you"
-                Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
-            }
-            true
-        }
         refreshHdButton()
-        btnSetDefault.setOnClickListener {
-            try {
-                startActivity(Intent(Settings.ACTION_VOICE_INPUT_SETTINGS))
-            } catch (_: Exception) {
-                startActivity(Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS))
-            }
-            Toast.makeText(this, "Select 'My AI Bestie' as Digital assistant app", Toast.LENGTH_LONG).show()
-        }
 
         btnHdVoice.setOnClickListener {
             val langKey = OfflineVoiceEngine.normalizeLang(AssistantBrain.currentMicLang)
             if (OfflineVoiceEngine.isModelInstalled(this, langKey)) {
-                val sample = if (langKey == "hi") "नमस्ते! मेरी नई एचडी आवाज़ अब चालू है।" else "Hey! My new HD neural voice is active."
+                val sample = if (langKey == "hi") "नमस्ते! मेरी नई एचडी आवाज़ अब चालू है।" else "Hey! My HD neural voice is active."
                 OfflineVoiceEngine.speak(this, sample, langKey) {}
-                Toast.makeText(this, "HD Voice is already active!", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, "HD Voice is active!", Toast.LENGTH_SHORT).show()
                 return@setOnClickListener
             }
             if (OfflineVoiceEngine.isDownloading) {
@@ -176,7 +122,7 @@ class MainActivity : AppCompatActivity() {
                 onProgress = { msg -> tvStatus.text = msg },
                 onComplete = { ok, msg ->
                     refreshHdButton()
-                    tvStatus.text = if (ok) "● HD Voice ready" else "● Ready for you"
+                    tvStatus.text = if (ok) "● HD Voice ready" else "● Ready"
                     Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
                     if (ok) {
                         val sample = if (langKey == "hi") "नमस्ते! अब मैं अपनी नई आवाज़ में बोल रही हूँ।" else "Hey bestie! My new HD voice is ready."
@@ -185,40 +131,9 @@ class MainActivity : AppCompatActivity() {
                 }
             )
         }
-        btnLang.setOnClickListener {
-            langIndex = (langIndex + 1) % langs.size
-            AssistantBrain.currentMicLang = langs[langIndex].first
-            btnLang.text = langs[langIndex].second
-            refreshHdButton()
-        }
-        btnIncognito.setOnClickListener {
-            AssistantBrain.incognitoMode = !AssistantBrain.incognitoMode
-            btnIncognito.text = if (AssistantBrain.incognitoMode) "Anon" else "Mem"
-        }
-        btnWake.setOnClickListener {
-            val s = AssistantAccessibilityService.instance
-            if (s != null) {
-                val on = s.toggleWakeMode()
-                btnWake.text = if (on) "Wake: ON" else "Wake"
-            } else {
-                Toast.makeText(this, "Enable Accessibility first (long-press Orb)", Toast.LENGTH_LONG).show()
-            }
-        }
-        btnAccessibility.setOnLongClickListener {
-            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-            true
-        }
-        btnAccessibility.setOnClickListener {
-            val s = AssistantAccessibilityService.instance
-            if (s != null) {
-                val next = !s.isBubbleVisible
-                s.setBubbleVisible(next)
-                btnAccessibility.text = if (next) "Orb: ON" else "Orb"
-            } else {
-                startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-                Toast.makeText(this, "Enable 'My AI Bestie' in Accessibility", Toast.LENGTH_LONG).show()
-            }
-        }
+
+        btnSettings.setOnClickListener { showSettingsDialog() }
+
         btnTalk.setOnClickListener {
             if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
                 requestNeededPermissions()
@@ -232,6 +147,152 @@ class MainActivity : AppCompatActivity() {
         }
 
         handleAssistIntent(intent)
+    }
+
+    private fun showSettingsDialog() {
+        val dialog = Dialog(this)
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
+        dialog.window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundResource(R.drawable.dialog_surface)
+            setPadding(48, 44, 48, 40)
+        }
+
+        val title = TextView(this).apply {
+            text = "Bestie Settings"
+            setTextColor(Color.parseColor("#F8FAFC"))
+            textSize = 18f
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+            setPadding(0, 0, 0, 24)
+        }
+        container.addView(title)
+
+        fun addRow(labelText: String, valueText: String, onClick: (TextView) -> Unit) {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setBackgroundResource(R.drawable.pill_glass)
+                setPadding(36, 26, 36, 26)
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = 16 }
+            }
+            val label = TextView(this).apply {
+                text = labelText
+                setTextColor(Color.parseColor("#E2E8F0"))
+                textSize = 14f
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            val value = TextView(this).apply {
+                text = valueText
+                setTextColor(Color.parseColor("#7DD3FC"))
+                textSize = 13f
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
+            }
+            row.addView(label)
+            row.addView(value)
+            row.setOnClickListener { onClick(value) }
+            container.addView(row)
+        }
+
+        // 1. Language
+        addRow("Language", langs[langIndex].second) { valueView ->
+            langIndex = (langIndex + 1) % langs.size
+            AssistantBrain.currentMicLang = langs[langIndex].first
+            valueView.text = langs[langIndex].second
+            refreshHdButton()
+            Toast.makeText(this, "Language: ${langs[langIndex].second}", Toast.LENGTH_SHORT).show()
+        }
+
+        // 2. Wake Mode (Hey Bestie)
+        val wakeNow = AssistantAccessibilityService.instance?.wakeMode == true
+        addRow("Wake Mode ('Hey Bestie')", if (wakeNow) "ON" else "OFF") { valueView ->
+            val s = AssistantAccessibilityService.instance
+            if (s != null) {
+                val on = s.toggleWakeMode()
+                valueView.text = if (on) "ON" else "OFF"
+            } else {
+                startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                Toast.makeText(this, "Enable 'My AI Bestie' in Accessibility first", Toast.LENGTH_LONG).show()
+            }
+        }
+
+        // 3. Voice Match
+        val vmNow = VoiceMatchManager.isEnrolled(this)
+        addRow("Voice Match", if (vmNow) "Enrolled ✓" else "Tap to Setup") { valueView ->
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                requestNeededPermissions()
+                return@addRow
+            }
+            dialog.dismiss()
+            if (!VoiceMatchManager.isEnrolled(this)) {
+                tvStatus.text = "Speak 'Hey Bestie' (2.6s)..."
+                VoiceMatchManager.enroll(this) { ok, msg ->
+                    tvStatus.text = if (ok) "● Voice Match ON" else "● Ready"
+                    Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+                }
+            } else {
+                tvStatus.text = "Testing Voice Match (2.2s)..."
+                VoiceMatchManager.verifyNow(this) { matched, pct, msg ->
+                    tvStatus.text = if (matched) "● Matched ($pct%)" else "● No match ($pct%)"
+                    Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+
+        // 4. Floating Orb
+        val orbNow = AssistantAccessibilityService.instance?.isBubbleVisible == true
+        addRow("Floating Orb", if (orbNow) "ON" else "OFF") { valueView ->
+            val s = AssistantAccessibilityService.instance
+            if (s != null) {
+                val next = !s.isBubbleVisible
+                s.setBubbleVisible(next)
+                valueView.text = if (next) "ON" else "OFF"
+            } else {
+                startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                Toast.makeText(this, "Enable 'My AI Bestie' in Accessibility", Toast.LENGTH_LONG).show()
+            }
+        }
+
+        // 5. Default Digital Assistant
+        addRow("Default Assistant", "Open ↗") {
+            try {
+                startActivity(Intent(Settings.ACTION_VOICE_INPUT_SETTINGS))
+            } catch (_: Exception) {
+                startActivity(Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS))
+            }
+        }
+
+        // 6. Accessibility Permissions
+        addRow("Accessibility Service", "Open ↗") {
+            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+        }
+
+        // 7. Memory / Incognito
+        addRow("Memory", if (AssistantBrain.incognitoMode) "Incognito" else "ON") { valueView ->
+            AssistantBrain.incognitoMode = !AssistantBrain.incognitoMode
+            valueView.text = if (AssistantBrain.incognitoMode) "Incognito" else "ON"
+        }
+
+        val closeBtn = TextView(this).apply {
+            text = "Close"
+            gravity = Gravity.CENTER
+            setTextColor(Color.parseColor("#94A3B8"))
+            textSize = 14f
+            setPadding(0, 18, 0, 4)
+            setOnClickListener { dialog.dismiss() }
+        }
+        container.addView(closeBtn)
+
+        dialog.setContentView(container)
+        dialog.window?.setLayout(
+            (resources.displayMetrics.widthPixels * 0.90).toInt(),
+            ViewGroup.LayoutParams.WRAP_CONTENT
+        )
+        dialog.show()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -269,17 +330,17 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun setupChips() {
-        listOf("Pause music", "Next song", "Remind me tomorrow 10 AM meeting", "Flirt with me").forEach { label ->
+        listOf("Pause music", "Next song", "Remind me 10 AM meeting", "Flirt with me").forEach { label ->
             val c = TextView(this).apply {
                 text = label
-                setTextColor(Color.parseColor("#FBCFE8"))
+                setTextColor(Color.parseColor("#CBD5E1"))
                 textSize = 12f
                 setBackgroundResource(R.drawable.pill_glass)
                 setPadding(32, 14, 32, 14)
                 layoutParams = LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.WRAP_CONTENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT
-                ).apply { marginEnd = 16 }
+                ).apply { marginEnd = 14 }
                 setOnClickListener {
                     tvStatus.text = "Thinking..."
                     startOrbPulse()
@@ -302,7 +363,7 @@ class MainActivity : AppCompatActivity() {
     private fun addBubble(isUser: Boolean, text: String) {
         val tv = TextView(this).apply {
             this.text = text
-            setTextColor(Color.parseColor(if (isUser) "#FFFFFF" else "#FFF1F2"))
+            setTextColor(Color.parseColor(if (isUser) "#F8FAFC" else "#E2E8F0"))
             textSize = 14f
             setBackgroundResource(if (isUser) R.drawable.bubble_user else R.drawable.bubble_bestie)
             setPadding(36, 24, 36, 24)
@@ -313,7 +374,7 @@ class MainActivity : AppCompatActivity() {
                 gravity = if (isUser) Gravity.END else Gravity.START
                 topMargin = 10
                 bottomMargin = 6
-                if (isUser) marginStart = 90 else marginEnd = 90
+                if (isUser) marginStart = 84 else marginEnd = 84
             }
         }
         chatContainer.addView(tv)
@@ -353,7 +414,7 @@ class MainActivity : AppCompatActivity() {
             override fun onResults(results: Bundle?) {
                 val spoken = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
                 if (!spoken.isNullOrEmpty()) AssistantBrain.askAndAct(this@MainActivity, spoken)
-                else { stopOrbPulse(); tvStatus.text = "● Ready for you" }
+                else { stopOrbPulse(); tvStatus.text = "● Ready" }
             }
             override fun onPartialResults(p: Bundle?) {}
             override fun onEvent(e: Int, p: Bundle?) {}
@@ -369,18 +430,6 @@ class MainActivity : AppCompatActivity() {
         speechRecognizer?.startListening(intent)
     }
 
-
-
-    private fun refreshVoiceMatchButton() {
-        if (VoiceMatchManager.isEnrolled(this)) {
-            btnVoiceMatch.text = "Voice Match ✓"
-            btnVoiceMatch.setTextColor(Color.parseColor("#6EE7B7"))
-        } else {
-            btnVoiceMatch.text = "Voice Match"
-            btnVoiceMatch.setTextColor(Color.parseColor("#C4B5FD"))
-        }
-    }
-
     private fun refreshHdButton() {
         val langKey = OfflineVoiceEngine.normalizeLang(AssistantBrain.currentMicLang)
         val installed = OfflineVoiceEngine.isModelInstalled(this, langKey)
@@ -389,7 +438,7 @@ class MainActivity : AppCompatActivity() {
             btnHdVoice.setTextColor(Color.parseColor("#6EE7B7"))
         } else {
             btnHdVoice.text = "HD Voice ↓"
-            btnHdVoice.setTextColor(Color.parseColor("#93C5FD"))
+            btnHdVoice.setTextColor(Color.parseColor("#7DD3FC"))
         }
     }
 

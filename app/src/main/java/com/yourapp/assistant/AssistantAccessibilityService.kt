@@ -30,8 +30,8 @@ class AssistantAccessibilityService : AccessibilityService() {
         fun armAutoSend(windowMs: Long = 10_000L) {
             pendingAutoSendUntil = System.currentTimeMillis() + windowMs
         }
-        private val WAKE_WORDS = listOf("hey bestie", "bestie", "ok bestie", "suno")
-        private val BYE_WORDS = listOf("bye", "goodbye", "bye bestie", "chalo bye", "hide bubble")
+        private val WAKE_WORDS = listOf("hey bestie", "bestie", "ok bestie", "suno", "हे बेस्टी", "बेस्टी", "ओके बेस्टी", "सुनो", "हे बेस्टि")
+        private val BYE_WORDS = listOf("bye", "goodbye", "bye bestie", "chalo bye", "hide bubble", "बाय", "बाय बेस्टी", "चलो बाय", "गुडबाय")
     }
 
     private var windowManager: WindowManager? = null
@@ -154,7 +154,7 @@ class AssistantAccessibilityService : AccessibilityService() {
 
         val orbBg = GradientDrawable(
             GradientDrawable.Orientation.TL_BR,
-            intArrayOf(Color.parseColor("#FF4D8D"), Color.parseColor("#D946EF"), Color.parseColor("#FB923C"))
+            intArrayOf(Color.parseColor("#38BDF8"), Color.parseColor("#6366F1"), Color.parseColor("#A855F7"))
         ).apply {
             shape = GradientDrawable.OVAL
             setStroke((2 * density).toInt(), Color.parseColor("#CCFFFFFF"))

@@ -4,15 +4,17 @@
     android:layout_height="match_parent"
     android:background="@drawable/bg_gradient"
     android:orientation="vertical"
-    android:padding="14dp">
+    android:paddingHorizontal="14dp"
+    android:paddingTop="12dp"
+    android:paddingBottom="12dp">
 
-    <!-- Row 1: Title + Status -->
+    <!-- Clean minimal top bar: Title + HD Voice + Settings icon -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:gravity="center_vertical"
         android:orientation="horizontal"
-        android:paddingBottom="6dp">
+        android:paddingBottom="8dp">
 
         <LinearLayout
             android:layout_width="0dp"
@@ -24,135 +26,46 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:text="My AI Bestie"
-                android:textColor="#FFF5F7"
-                android:textSize="20sp"
+                android:textColor="#F1F5F9"
+                android:textSize="19sp"
                 android:textStyle="bold" />
 
             <TextView
                 android:id="@+id/tvStatus"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="● Ready for you"
-                android:textColor="#FDA4AF"
+                android:text="● Ready"
+                android:textColor="#94A3B8"
                 android:textSize="11sp" />
         </LinearLayout>
 
         <TextView
-            android:id="@+id/btnLang"
+            android:id="@+id/btnHdVoice"
             android:layout_width="wrap_content"
-            android:layout_height="32dp"
+            android:layout_height="34dp"
+            android:layout_marginEnd="8dp"
             android:background="@drawable/pill_glass"
             android:clickable="true"
             android:focusable="true"
             android:gravity="center"
             android:paddingHorizontal="12dp"
-            android:text="EN"
-            android:textColor="#FFF1F2"
+            android:text="HD Voice ↓"
+            android:textColor="#7DD3FC"
             android:textSize="12sp"
             android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/btnSettings"
+            android:layout_width="36dp"
+            android:layout_height="36dp"
+            android:background="@drawable/pill_glass"
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center"
+            android:text="⚙"
+            android:textColor="#E2E8F0"
+            android:textSize="17sp" />
     </LinearLayout>
-
-    <!-- Row 2: Scrollable Control Pills (HD Voice, Voice Match, Default, Wake, Orb, Mem) -->
-    <HorizontalScrollView
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:paddingBottom="8dp"
-        android:scrollbars="none">
-
-        <LinearLayout
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:orientation="horizontal">
-
-            <TextView
-                android:id="@+id/btnHdVoice"
-                android:layout_width="wrap_content"
-                android:layout_height="34dp"
-                android:layout_marginEnd="6dp"
-                android:background="@drawable/pill_glass"
-                android:clickable="true"
-                android:focusable="true"
-                android:gravity="center"
-                android:paddingHorizontal="12dp"
-                android:text="HD Voice ↓"
-                android:textColor="#93C5FD"
-                android:textSize="11sp"
-                android:textStyle="bold" />
-
-            <TextView
-                android:id="@+id/btnVoiceMatch"
-                android:layout_width="wrap_content"
-                android:layout_height="34dp"
-                android:layout_marginEnd="6dp"
-                android:background="@drawable/pill_glass"
-                android:clickable="true"
-                android:focusable="true"
-                android:gravity="center"
-                android:paddingHorizontal="12dp"
-                android:text="Voice Match"
-                android:textColor="#C4B5FD"
-                android:textSize="11sp"
-                android:textStyle="bold" />
-
-            <TextView
-                android:id="@+id/btnSetDefault"
-                android:layout_width="wrap_content"
-                android:layout_height="34dp"
-                android:layout_marginEnd="6dp"
-                android:background="@drawable/pill_glass"
-                android:clickable="true"
-                android:focusable="true"
-                android:gravity="center"
-                android:paddingHorizontal="12dp"
-                android:text="Set Default"
-                android:textColor="#86EFAC"
-                android:textSize="11sp"
-                android:textStyle="bold" />
-
-            <TextView
-                android:id="@+id/btnWake"
-                android:layout_width="wrap_content"
-                android:layout_height="34dp"
-                android:layout_marginEnd="6dp"
-                android:background="@drawable/pill_glass"
-                android:clickable="true"
-                android:focusable="true"
-                android:gravity="center"
-                android:paddingHorizontal="12dp"
-                android:text="Wake"
-                android:textColor="#F472B6"
-                android:textSize="11sp"
-                android:textStyle="bold" />
-
-            <TextView
-                android:id="@+id/btnAccessibility"
-                android:layout_width="wrap_content"
-                android:layout_height="34dp"
-                android:layout_marginEnd="6dp"
-                android:background="@drawable/pill_glass"
-                android:clickable="true"
-                android:focusable="true"
-                android:gravity="center"
-                android:paddingHorizontal="12dp"
-                android:text="Orb"
-                android:textColor="#FDE68A"
-                android:textSize="11sp"
-                android:textStyle="bold" />
-
-            <TextView
-                android:id="@+id/btnIncognito"
-                android:layout_width="wrap_content"
-                android:layout_height="34dp"
-                android:background="@drawable/pill_glass"
-                android:clickable="true"
-                android:focusable="true"
-                android:gravity="center"
-                android:paddingHorizontal="12dp"
-                android:text="Mem"
-                android:textColor="#FFF1F2"
-                android:textSize="11sp" />
-        </LinearLayout>
-    </HorizontalScrollView>
 
     <ScrollView
         android:id="@+id/chatScroll"
@@ -170,19 +83,19 @@
 
             <FrameLayout
                 android:layout_width="match_parent"
-                android:layout_height="112dp"
-                android:layout_marginTop="4dp">
+                android:layout_height="128dp"
+                android:layout_marginTop="24dp">
 
                 <View
-                    android:layout_width="106dp"
-                    android:layout_height="106dp"
+                    android:layout_width="116dp"
+                    android:layout_height="116dp"
                     android:layout_gravity="center"
                     android:background="@drawable/orb_aura" />
 
                 <View
                     android:id="@+id/orbRing"
-                    android:layout_width="78dp"
-                    android:layout_height="78dp"
+                    android:layout_width="82dp"
+                    android:layout_height="82dp"
                     android:layout_gravity="center"
                     android:background="@drawable/orb_ring" />
 
@@ -199,10 +112,11 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:gravity="center"
-                android:paddingBottom="10dp"
-                android:text="Hey! What are we doing today?"
-                android:textColor="#FBCFE8"
-                android:textSize="15sp"
+                android:paddingTop="4dp"
+                android:paddingBottom="16dp"
+                android:text="How can I help you today?"
+                android:textColor="#E2E8F0"
+                android:textSize="20sp"
                 android:textStyle="bold" />
         </LinearLayout>
     </ScrollView>
@@ -211,7 +125,7 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="4dp"
-        android:layout_marginBottom="8dp"
+        android:layout_marginBottom="10dp"
         android:scrollbars="none">
 
         <LinearLayout
@@ -221,13 +135,14 @@
             android:orientation="horizontal" />
     </HorizontalScrollView>
 
+    <!-- Floating rounded ChatGPT/Gemini input capsule -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="54dp"
-        android:background="@drawable/pill_glass"
+        android:background="@drawable/input_capsule"
         android:gravity="center_vertical"
         android:orientation="horizontal"
-        android:paddingStart="16dp"
+        android:paddingStart="18dp"
         android:paddingEnd="7dp">
 
         <EditText
@@ -236,12 +151,12 @@
             android:layout_height="match_parent"
             android:layout_weight="1"
             android:background="@null"
-            android:hint="Ask Bestie anything..."
+            android:hint="Message Bestie..."
             android:imeOptions="actionSend"
             android:inputType="text"
             android:maxLines="1"
-            android:textColor="#FFF5F7"
-            android:textColorHint="#C08497"
+            android:textColor="#F8FAFC"
+            android:textColorHint="#64748B"
             android:textSize="14sp" />
 
         <TextView
@@ -265,8 +180,9 @@
             android:clickable="true"
             android:focusable="true"
             android:gravity="center"
-            android:text="➤"
-            android:textColor="#FFFFFF"
-            android:textSize="15sp" />
+            android:text="↑"
+            android:textColor="#0D0F14"
+            android:textSize="18sp"
+            android:textStyle="bold" />
     </LinearLayout>
 </LinearLayout>
