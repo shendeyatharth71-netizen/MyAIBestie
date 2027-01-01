@@ -13,7 +13,6 @@ import com.k2fsa.sherpa.onnx.OfflineTtsModelConfig
 import com.k2fsa.sherpa.onnx.OfflineTtsVitsModelConfig
 import org.apache.commons.compress.archivers.tar.TarArchiveInputStream
 import org.apache.commons.compress.compressors.bzip2.BZip2CompressorInputStream
-import org.json.JSONObject
 import java.io.BufferedInputStream
 import java.io.File
 import java.io.FileInputStream
@@ -35,6 +34,7 @@ object OfflineVoiceEngine {
     private val mainHandler = Handler(Looper.getMainLooper())
     @Volatile private var isSpeaking = false
     @Volatile var isDownloading = false
+    @Volatile var lastInitError = ""
         private set
 
     fun normalizeLang(langCode: String): String =
@@ -45,7 +45,8 @@ object OfflineVoiceEngine {
 
     fun isModelInstalled(context: Context, langKey: String): Boolean {
         val dir = getModelDir(context, langKey)
-        return File(dir, ".sherpa_ok").exists() && File(dir, "model.onnx").exists() &&
+        return File(dir, ".sherpa_ok").exists() &&
+               File(dir, "model.onnx").exists() &&
                File(dir, "tokens.txt").exists() &&
                File(dir, "espeak-ng-data").isDirectory
     }
@@ -69,8 +70,10 @@ object OfflineVoiceEngine {
             )
             val engine = OfflineTts(config = OfflineTtsConfig(model = modelConfig))
             if (langKey == "hi") ttsHi = engine else ttsEn = engine
+            lastInitError = ""
             true
         } catch (e: Throwable) {
+            lastInitError = e.message ?: e.javaClass.simpleName
             Log.e(TAG, "Failed to init offline TTS for $langKey", e)
             false
         }
@@ -94,68 +97,41 @@ object OfflineVoiceEngine {
                 if (dir.exists()) dir.deleteRecursively()
                 dir.mkdirs()
 
-                run {
-                    val isHi = langKey == "hi"
-                    val label = if (isHi) "Hindi" else "English"
-                    val url = if (isHi) HI_BUNDLE_URL else EN_BUNDLE_URL
-                    mainHandler.post { onProgress("Downloading $label voice...") }
-                    val tarFile = File(dir, if (isHi) "hi_priyamvada.tar.bz2" else "en_amy.tar.bz2")
-                    downloadFile(url, tarFile) { pct ->
-                        mainHandler.post { onProgress("$label voice: $pct%") }
-                    }
-                    mainHandler.post { onProgress("Extracting $label voice...") }
-                    val tmpDir = File(dir, "tmp_extract")
-                    tmpDir.mkdirs()
-                    extractTarBz2(tarFile, tmpDir)
-                    tarFile.delete()
-
-                    val inner = tmpDir.listFiles()?.firstOrNull { it.isDirectory } ?: tmpDir
-                    val onnxSrc = inner.listFiles()?.firstOrNull { it.name.endsWith(".onnx") }
-                    val tokensSrc = File(inner, "tokens.txt")
-                    val espeakSrc = File(inner, "espeak-ng-data")
-                    if (onnxSrc == null || !tokensSrc.exists() || !espeakSrc.isDirectory) {
-                        throw IllegalStateException("Voice bundle missing required files")
-                    }
-                    onnxSrc.copyTo(File(dir, "model.onnx"), overwrite = true)
-                    tokensSrc.copyTo(File(dir, "tokens.txt"), overwrite = true)
-                    espeakSrc.copyRecursively(File(dir, "espeak-ng-data"), overwrite = true)
-                    tmpDir.deleteRecursively()
+                val isHi = langKey == "hi"
+                val label = if (isHi) "Hindi" else "English"
+                val url = if (isHi) HI_BUNDLE_URL else EN_BUNDLE_URL
+                mainHandler.post { onProgress("Downloading $label voice...") }
+                val tarFile = File(dir, if (isHi) "hi_priyamvada.tar.bz2" else "en_amy.tar.bz2")
+                downloadFile(url, tarFile) { pct ->
+                    mainHandler.post { onProgress("$label voice: $pct%") }
                 }
-                if (false) {
-                    mainHandler.post { onProgress("Downloading English voice...") }
-                    val tarFile = File(dir, "en_amy.tar.bz2")
-                    downloadFile(EN_BUNDLE_URL, tarFile) { pct ->
-                        mainHandler.post { onProgress("English voice: $pct%") }
-                    }
-                    mainHandler.post { onProgress("Extracting English voice...") }
-                    val tmpDir = File(dir, "tmp_extract")
-                    tmpDir.mkdirs()
-                    extractTarBz2(tarFile, tmpDir)
-                    tarFile.delete()
+                mainHandler.post { onProgress("Extracting $label voice...") }
+                val tmpDir = File(dir, "tmp_extract")
+                tmpDir.mkdirs()
+                extractTarBz2(tarFile, tmpDir)
+                tarFile.delete()
 
-                    // Move extracted inner folder contents into voice_en/
-                    val inner = tmpDir.listFiles()?.firstOrNull { it.isDirectory } ?: tmpDir
-                    val onnxSrc = inner.listFiles()?.firstOrNull { it.name.endsWith(".onnx") }
-                    val tokensSrc = File(inner, "tokens.txt")
-                    val espeakSrc = File(inner, "espeak-ng-data")
-                    if (onnxSrc == null || !tokensSrc.exists() || !espeakSrc.isDirectory) {
-                        throw IllegalStateException("Voice bundle missing required files")
-                    }
-                    onnxSrc.copyTo(File(dir, "model.onnx"), overwrite = true)
-                    tokensSrc.copyTo(File(dir, "tokens.txt"), overwrite = true)
-                    espeakSrc.copyRecursively(File(dir, "espeak-ng-data"), overwrite = true)
-                    tmpDir.deleteRecursively()
+                val inner = tmpDir.listFiles()?.firstOrNull { it.isDirectory } ?: tmpDir
+                val onnxSrc = inner.listFiles()?.firstOrNull { it.name.endsWith(".onnx") }
+                val tokensSrc = File(inner, "tokens.txt")
+                val espeakSrc = File(inner, "espeak-ng-data")
+                if (onnxSrc == null || !tokensSrc.exists() || !espeakSrc.isDirectory) {
+                    throw IllegalStateException("Voice bundle missing required files")
                 }
+                onnxSrc.copyTo(File(dir, "model.onnx"), overwrite = true)
+                tokensSrc.copyTo(File(dir, "tokens.txt"), overwrite = true)
+                espeakSrc.copyRecursively(File(dir, "espeak-ng-data"), overwrite = true)
+                tmpDir.deleteRecursively()
 
-                // Reset cached instance so it reloads cleanly
                 if (langKey == "hi") ttsHi = null else ttsEn = null
+                File(dir, ".sherpa_ok").writeText("ok")
                 val ok = initIfReady(appCtx, langKey)
                 isDownloading = false
                 mainHandler.post {
                     if (ok) {
                         onComplete(true, if (langKey == "hi") "Hindi HD Voice ready!" else "English HD Voice ready!")
                     } else {
-                        onComplete(false, "Downloaded, but failed to initialize voice engine.")
+                        onComplete(false, "Init failed: ${lastInitError.ifBlank { "unknown error" }}")
                     }
                 }
             } catch (e: Throwable) {
@@ -178,7 +154,7 @@ object OfflineVoiceEngine {
                 connectTimeout = 30_000
                 readTimeout = 60_000
                 instanceFollowRedirects = true
-                setRequestProperty("User-Agent", "MyAIBestie/3.0")
+                setRequestProperty("User-Agent", "MyAIBestie/7.0")
             }
             val code = conn.responseCode
             if (code in listOf(301, 302, 303, 307, 308) && redirects < 6) {
@@ -219,22 +195,6 @@ object OfflineVoiceEngine {
         conn.disconnect()
     }
 
-    private fun writeTokensFromJson(jsonFile: File, tokensFile: File) {
-        val obj = JSONObject(jsonFile.readText(Charsets.UTF_8))
-        val map = obj.getJSONObject("phoneme_id_map")
-        val sb = StringBuilder()
-        val keys = map.keys()
-        while (keys.hasNext()) {
-            val phoneme = keys.next()
-            val arr = map.getJSONArray(phoneme)
-            if (arr.length() > 0) {
-                val id = arr.getInt(0)
-                sb.append(phoneme).append(' ').append(id).append('\n')
-            }
-        }
-        tokensFile.writeText(sb.toString(), Charsets.UTF_8)
-    }
-
     private fun extractTarBz2(archive: File, destDir: File) {
         val destCanonical = destDir.canonicalPath + File.separator
         BufferedInputStream(FileInputStream(archive)).use { bis ->
@@ -272,15 +232,17 @@ object OfflineVoiceEngine {
         context: Context,
         text: String,
         langKey: String = "hi",
+        speed: Float = 1.0f,
         onDone: () -> Unit
     ): Boolean {
         if (!initIfReady(context, langKey)) return false
         val engine = (if (langKey == "hi") ttsHi else ttsEn) ?: return false
         stop()
         isSpeaking = true
+        val safeSpeed = speed.coerceIn(0.6f, 1.6f)
         Thread {
             try {
-                val audio = engine.generate(text = text, sid = 0, speed = 1.0f)
+                val audio = engine.generate(text = text, sid = 0, speed = safeSpeed)
                 val samples = audio.samples
                 val sampleRate = audio.sampleRate
                 if (!isSpeaking || samples.isEmpty()) {

@@ -49,6 +49,18 @@ class MemoryDbHelper(context: Context) : SQLiteOpenHelper(context, "bestie_mem.d
 
 object AssistantBrain {
     private const val WORKER_URL = "https://bestie-proxy.shendeyatharth71.workers.dev"
+    private const val PREFS = "bestie_prefs"
+    private const val KEY_PERSONA = "persona_vibe"
+    private const val KEY_USE_HD = "use_hd_voice"
+    private const val KEY_SPEED = "voice_speed"
+    private const val KEY_LANG = "mic_lang"
+
+    val PERSONAS = listOf(
+        "Flirty & Playful" to "Deeply affectionate, teasing, charming, and playfully flirty — like a real caring best friend.",
+        "Caring Bestie" to "Warm, gentle, supportive, emotionally present, and encouraging — like a loyal best friend.",
+        "Funny & Witty" to "Playful, sharp, humorous, and lighthearted with quick clever banter.",
+        "Professional" to "Calm, crisp, respectful, concise, and focused on getting things done efficiently."
+    )
 
     private var appContext: Context? = null
     private var tts: TextToSpeech? = null
@@ -59,14 +71,24 @@ object AssistantBrain {
 
     var incognitoMode = false
     var currentMicLang = "en-IN"
+    var useHdVoice = true
+    var voiceSpeed = 1.0f
+    var personaName = "Flirty & Playful"
     var onLogUpdate: ((String) -> Unit)? = null
     var onSpeakDone: (() -> Unit)? = null
 
     fun init(context: Context) {
-        appContext = context.applicationContext
-        if (memoryDb == null) memoryDb = MemoryDbHelper(context.applicationContext)
+        val ctx = context.applicationContext
+        appContext = ctx
+        if (memoryDb == null) memoryDb = MemoryDbHelper(ctx)
+        val prefs = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        personaName = prefs.getString(KEY_PERSONA, "Flirty & Playful") ?: "Flirty & Playful"
+        useHdVoice = prefs.getBoolean(KEY_USE_HD, true)
+        voiceSpeed = prefs.getFloat(KEY_SPEED, 1.0f).coerceIn(0.85f, 1.3f)
+        currentMicLang = prefs.getString(KEY_LANG, "en-IN") ?: "en-IN"
+
         if (tts != null) return
-        tts = TextToSpeech(context.applicationContext) { status ->
+        tts = TextToSpeech(ctx) { status ->
             if (status == TextToSpeech.SUCCESS) {
                 ttsReady = true
                 tts?.language = Locale("en", "IN")
@@ -77,6 +99,30 @@ object AssistantBrain {
                 })
             }
         }
+    }
+
+    fun setPersona(context: Context, name: String) {
+        personaName = name
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putString(KEY_PERSONA, name).apply()
+    }
+
+    fun setUseHdVoice(context: Context, enabled: Boolean) {
+        useHdVoice = enabled
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putBoolean(KEY_USE_HD, enabled).apply()
+    }
+
+    fun setVoiceSpeed(context: Context, speed: Float) {
+        voiceSpeed = speed.coerceIn(0.85f, 1.3f)
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putFloat(KEY_SPEED, voiceSpeed).apply()
+    }
+
+    fun setLanguage(context: Context, langCode: String) {
+        currentMicLang = langCode
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putString(KEY_LANG, langCode).apply()
     }
 
     fun stopSpeaking() {
@@ -95,25 +141,31 @@ object AssistantBrain {
         onLogUpdate?.invoke("You: $rawUserText")
         val safeText = redactSensitive(rawUserText)
         Thread {
-            val response = callWorker(safeText)
+            val response = callWorker(context, safeText)
             if (!incognitoMode && response.memoryToSave.isNotBlank()) {
                 memoryDb?.saveFact(response.memoryToSave)
             }
             mainHandler.post {
-                onLogUpdate?.invoke("Bestie: ${response.reply}")
+                onLogUpdate?.invoke("${VoiceMatchManager.getNickname(context)}: ${response.reply}")
                 executeAction(context, response)
                 speakResponse(response, onDone)
             }
         }.start()
     }
 
-    private fun callWorker(userText: String): BrainResponse {
+    private fun callWorker(context: Context, userText: String): BrainResponse {
         val nowStr = SimpleDateFormat("yyyy-MM-dd HH:mm (EEEE)", Locale.US).format(Date())
+        val nickname = VoiceMatchManager.getNickname(context)
+        val personaDesc = PERSONAS.firstOrNull { it.first == personaName }?.second ?: PERSONAS[0].second
+        val battery = AppLauncher.getBatteryPercent(context)
+        val reminderSummary = ReminderScheduler.getBriefingSummary(context)
         val memories = if (incognitoMode) "Incognito active" else (memoryDb?.getRecentFacts() ?: "None")
         val systemPrompt = """
-            You are My AI Bestie, the user's personal AI companion on Android.
+            You are $nickname, the user's personal AI companion on Android.
             Current local date/time: $nowStr
-            Personality: Deeply affectionate, teasing, charming, and playfully flirty — like a real caring best friend.
+            Device battery: ${if (battery >= 0) "$battery%" else "unknown"}
+            Upcoming reminders: $reminderSummary
+            Personality: $personaDesc
             Voice style: Short spoken replies (1 to 2 natural sentences). No bullets, markdown, or emojis.
             Active language: $currentMicLang. ALWAYS reply in this selected language (en-IN = English, hi-IN = Hindi Devanagari, mr-IN = Marathi Devanagari).
             Known user facts: $memories
@@ -122,11 +174,12 @@ object AssistantBrain {
             {
               "reply": "what you say aloud",
               "language": "$currentMicLang",
-              "action": "none | open_app | make_call | whatsapp_auto_send | type_text | play_youtube | play_spotify | media_play_pause | media_pause | media_play | media_next | media_prev | set_alarm | set_reminder", (Always use whatsapp_auto_send when user asks to send a WhatsApp message.)
-              "query": "app name for open_app, contact name for make_call/whatsapp_send/whatsapp_auto_send, song name for play_youtube/play_spotify, HH:MM for set_alarm, YYYY-MM-DD HH:MM for set_reminder, else empty",
-              "text_to_type": "exact message for whatsapp/type_text, or reminder text for set_reminder, else empty",
+              "action": "none | open_app | make_call | whatsapp_auto_send | type_text | play_youtube | play_spotify | media_play_pause | media_pause | media_play | media_next | media_prev | set_alarm | set_reminder | set_timer | flashlight_on | flashlight_off | volume_up | volume_down | volume_mute | volume_max | ringer_silent | ringer_vibrate | ringer_normal | check_battery | morning_briefing",
+              "query": "app name for open_app, contact/number for make_call/whatsapp_auto_send, song name for play_youtube/play_spotify, HH:MM for set_alarm, YYYY-MM-DD HH:MM for set_reminder, seconds for set_timer, else empty",
+              "text_to_type": "exact message for whatsapp_auto_send/type_text, or reminder text for set_reminder, else empty",
               "memory_to_save": "short enduring fact about user if shared, else empty"
             }
+            Rules: Always use whatsapp_auto_send when user asks to send a WhatsApp message. Use play_spotify if user mentions Spotify or music apps, else play_youtube when user asks to play a song/video on YouTube. For morning briefing, give date, battery, and reminders concisely in reply and set action to morning_briefing.
         """.trimIndent()
 
         if (!incognitoMode) {
@@ -190,17 +243,21 @@ object AssistantBrain {
 
     fun speakDirect(context: Context, text: String, onDone: () -> Unit = {}) {
         val langKey = OfflineVoiceEngine.normalizeLang(currentMicLang)
-        if (OfflineVoiceEngine.speak(context, text, langKey, onDone)) return
+        if (useHdVoice && !currentMicLang.startsWith("mr") &&
+            OfflineVoiceEngine.speak(context, text, langKey, voiceSpeed, onDone)) {
+            return
+        }
         if (!ttsReady) { onDone(); return }
-        tts?.setPitch(1.12f)
-        tts?.setSpeechRate(0.95f)
+        tts?.setPitch(1.10f)
+        tts?.setSpeechRate(voiceSpeed)
         tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "direct_speak")
     }
 
     private fun speakResponse(response: BrainResponse, onDone: () -> Unit) {
         val ctx = appContext
         val langKey = OfflineVoiceEngine.normalizeLang(response.language)
-        if (ctx != null && !response.language.startsWith("mr") && OfflineVoiceEngine.speak(ctx, response.reply, langKey) {
+        if (useHdVoice && ctx != null && !response.language.startsWith("mr") &&
+            OfflineVoiceEngine.speak(ctx, response.reply, langKey, voiceSpeed) {
                 onSpeakDone?.invoke()
                 onDone()
             }) {
@@ -213,8 +270,8 @@ object AssistantBrain {
         }
         val parts = response.language.split("-")
         tts?.language = if (parts.size == 2) Locale(parts[0], parts[1]) else Locale("en", "IN")
-        tts?.setPitch(1.12f)
-        tts?.setSpeechRate(0.95f)
+        tts?.setPitch(1.10f)
+        tts?.setSpeechRate(voiceSpeed)
         tts?.speak(response.reply, TextToSpeech.QUEUE_FLUSH, null, "assistant_reply")
         mainHandler.postDelayed({ onDone() }, 1800L)
     }
@@ -230,6 +287,23 @@ object AssistantBrain {
             "media_pause" -> AppLauncher.controlMedia(context, KeyEvent.KEYCODE_MEDIA_PAUSE)
             "media_next" -> AppLauncher.controlMedia(context, KeyEvent.KEYCODE_MEDIA_NEXT)
             "media_prev" -> AppLauncher.controlMedia(context, KeyEvent.KEYCODE_MEDIA_PREVIOUS)
+            "flashlight_on" -> AppLauncher.setFlashlight(context, true)
+            "flashlight_off" -> AppLauncher.setFlashlight(context, false)
+            "volume_up" -> AppLauncher.adjustVolume(context, "up")
+            "volume_down" -> AppLauncher.adjustVolume(context, "down")
+            "volume_mute" -> AppLauncher.adjustVolume(context, "mute")
+            "volume_max" -> AppLauncher.adjustVolume(context, "max")
+            "ringer_silent" -> AppLauncher.setRingerMode(context, "silent")
+            "ringer_vibrate" -> AppLauncher.setRingerMode(context, "vibrate")
+            "ringer_normal" -> AppLauncher.setRingerMode(context, "normal")
+            "set_timer" -> AppLauncher.setTimer(context, response.query)
+            "check_battery" -> {
+                val pct = AppLauncher.getBatteryPercent(context)
+                if (pct >= 0) Toast.makeText(context, "Battery: $pct%", Toast.LENGTH_SHORT).show()
+            }
+            "morning_briefing" -> {
+                AssistantAccessibilityService.instance?.showIslandStatus("☀ Daily Briefing", 3200L)
+            }
             "set_reminder" -> {
                 val ok = ReminderScheduler.schedule(context, response.query, response.textToType.ifBlank { response.reply })
                 if (!ok) Toast.makeText(context, "Couldn't set reminder time: ${response.query}", Toast.LENGTH_SHORT).show()
@@ -249,10 +323,7 @@ object AssistantBrain {
                     }
                 }
             }
-            "whatsapp_auto_send" -> {
-                AppLauncher.sendWhatsApp(context, response.textToType, response.query, autoSend = true)
-            }
-            "whatsapp_send" -> {
+            "whatsapp_auto_send", "whatsapp_send" -> {
                 AppLauncher.sendWhatsApp(context, response.textToType, response.query, autoSend = true)
             }
             "type_text" -> {

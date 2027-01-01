@@ -11,8 +11,8 @@ android {
         applicationId = "com.yourapp.assistant"
         minSdk = 24
         targetSdk = 34
-        versionCode = 5
-        versionName = "5.0.0"
+        versionCode = 7
+        versionName = "7.0.0"
 
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a")

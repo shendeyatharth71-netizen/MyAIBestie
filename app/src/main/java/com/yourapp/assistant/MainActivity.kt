@@ -4,6 +4,7 @@ import android.Manifest
 import android.animation.ObjectAnimator
 import android.animation.PropertyValuesHolder
 import android.app.Dialog
+import android.app.KeyguardManager
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
@@ -54,6 +55,7 @@ class MainActivity : AppCompatActivity() {
         Pair("hi-IN", "Hindi (IN)"),
         Pair("mr-IN", "Marathi (IN)")
     )
+    private val speedOptions = listOf(0.85f, 1.0f, 1.15f, 1.3f)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -85,10 +87,13 @@ class MainActivity : AppCompatActivity() {
         setupChips()
 
         AssistantBrain.init(this)
+        langIndex = langs.indexOfFirst { it.first == AssistantBrain.currentMicLang }.coerceAtLeast(0)
+
         AssistantBrain.onLogUpdate = { line ->
             runOnUiThread {
+                val nick = VoiceMatchManager.getNickname(this)
                 val isUser = line.startsWith("You:")
-                val clean = line.removePrefix("You:").removePrefix("Bestie:").trim()
+                val clean = line.removePrefix("You:").removePrefix("$nick:").removePrefix("Bestie:").trim()
                 if (clean.isNotEmpty()) addBubble(isUser, clean)
             }
         }
@@ -106,7 +111,7 @@ class MainActivity : AppCompatActivity() {
             val langKey = OfflineVoiceEngine.normalizeLang(AssistantBrain.currentMicLang)
             if (OfflineVoiceEngine.isModelInstalled(this, langKey)) {
                 val sample = if (langKey == "hi") "नमस्ते! मेरी नई एचडी आवाज़ अब चालू है।" else "Hey! My HD neural voice is active."
-                OfflineVoiceEngine.speak(this, sample, langKey) {}
+                OfflineVoiceEngine.speak(this, sample, langKey, AssistantBrain.voiceSpeed) {}
                 Toast.makeText(this, "HD Voice is active!", Toast.LENGTH_SHORT).show()
                 return@setOnClickListener
             }
@@ -126,7 +131,7 @@ class MainActivity : AppCompatActivity() {
                     Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
                     if (ok) {
                         val sample = if (langKey == "hi") "नमस्ते! अब मैं अपनी नई आवाज़ में बोल रही हूँ।" else "Hey bestie! My new HD voice is ready."
-                        OfflineVoiceEngine.speak(this, sample, langKey) {}
+                        OfflineVoiceEngine.speak(this, sample, langKey, AssistantBrain.voiceSpeed) {}
                     }
                 }
             )
@@ -146,7 +151,7 @@ class MainActivity : AppCompatActivity() {
             if (actionId == EditorInfo.IME_ACTION_SEND) { sendTypedMessage(); true } else false
         }
 
-        handleAssistIntent(intent)
+        handleIncomingIntent(intent)
     }
 
     private fun showSettingsDialog() {
@@ -154,18 +159,22 @@ class MainActivity : AppCompatActivity() {
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
         dialog.window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
 
+        val outerScroll = ScrollView(this).apply {
+            isVerticalScrollBarEnabled = false
+        }
+
         val container = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundResource(R.drawable.dialog_surface)
-            setPadding(48, 44, 48, 40)
+            setPadding(44, 40, 44, 34)
         }
 
         val title = TextView(this).apply {
-            text = "Bestie Settings"
+            text = "${VoiceMatchManager.getNickname(this@MainActivity)} Settings"
             setTextColor(Color.parseColor("#F8FAFC"))
             textSize = 18f
             setTypeface(typeface, android.graphics.Typeface.BOLD)
-            setPadding(0, 0, 0, 24)
+            setPadding(0, 0, 0, 20)
         }
         container.addView(title)
 
@@ -174,11 +183,11 @@ class MainActivity : AppCompatActivity() {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
                 setBackgroundResource(R.drawable.pill_glass)
-                setPadding(36, 26, 36, 26)
+                setPadding(34, 22, 34, 22)
                 layoutParams = LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT
-                ).apply { bottomMargin = 16 }
+                ).apply { bottomMargin = 14 }
             }
             val label = TextView(this).apply {
                 text = labelText
@@ -198,18 +207,51 @@ class MainActivity : AppCompatActivity() {
             container.addView(row)
         }
 
-        // 1. Language
+        // 1. Custom Nickname
+        addRow("Assistant Nickname", VoiceMatchManager.getNickname(this)) { valueView ->
+            showNicknameDialog { newNick ->
+                valueView.text = newNick
+                title.text = "$newNick Settings"
+                AssistantAccessibilityService.instance?.showIslandStatus("✦ $newNick", 1600L)
+            }
+        }
+
+        // 2. Persona / Vibe
+        addRow("Persona / Vibe", AssistantBrain.personaName) { valueView ->
+            val idx = AssistantBrain.PERSONAS.indexOfFirst { it.first == AssistantBrain.personaName }.coerceAtLeast(0)
+            val next = AssistantBrain.PERSONAS[(idx + 1) % AssistantBrain.PERSONAS.size].first
+            AssistantBrain.setPersona(this, next)
+            valueView.text = next
+        }
+
+        // 3. Language
         addRow("Language", langs[langIndex].second) { valueView ->
             langIndex = (langIndex + 1) % langs.size
-            AssistantBrain.currentMicLang = langs[langIndex].first
+            AssistantBrain.setLanguage(this, langs[langIndex].first)
             valueView.text = langs[langIndex].second
             refreshHdButton()
             Toast.makeText(this, "Language: ${langs[langIndex].second}", Toast.LENGTH_SHORT).show()
         }
 
-        // 2. Wake Mode (Hey Bestie)
+        // 4. Voice Mode (HD Neural vs Instant TTS)
+        addRow("Voice Mode", if (AssistantBrain.useHdVoice) "HD Neural" else "Instant TTS") { valueView ->
+            val next = !AssistantBrain.useHdVoice
+            AssistantBrain.setUseHdVoice(this, next)
+            valueView.text = if (next) "HD Neural" else "Instant TTS"
+        }
+
+        // 5. Voice Speed
+        addRow("Voice Speed", "${AssistantBrain.voiceSpeed}x") { valueView ->
+            val idx = speedOptions.indexOfFirst { it == AssistantBrain.voiceSpeed }.coerceAtLeast(1)
+            val next = speedOptions[(idx + 1) % speedOptions.size]
+            AssistantBrain.setVoiceSpeed(this, next)
+            valueView.text = "${next}x"
+        }
+
+        // 6. Wake Mode
         val wakeNow = AssistantAccessibilityService.instance?.wakeMode == true
-        addRow("Wake Mode ('Hey Bestie')", if (wakeNow) "ON" else "OFF") { valueView ->
+        val nickNow = VoiceMatchManager.getNickname(this)
+        addRow("Wake Mode ('Hey $nickNow')", if (wakeNow) "ON" else "OFF") { valueView ->
             val s = AssistantAccessibilityService.instance
             if (s != null) {
                 val on = s.toggleWakeMode()
@@ -220,22 +262,23 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        // 3. Voice Match
+        // 7. Voice Match
         val vmNow = VoiceMatchManager.isEnrolled(this)
-        addRow("Voice Match", if (vmNow) "Enrolled ✓" else "Tap to Setup") { valueView ->
+        addRow("Voice Match", if (vmNow) "Enrolled ✓" else "Tap to Setup") {
             if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
                 requestNeededPermissions()
                 return@addRow
             }
             dialog.dismiss()
+            val nick = VoiceMatchManager.getNickname(this)
             if (!VoiceMatchManager.isEnrolled(this)) {
-                tvStatus.text = "Speak 'Hey Bestie' (2.6s)..."
+                tvStatus.text = "Speak 'Hey $nick' (2.6s)..."
                 VoiceMatchManager.enroll(this) { ok, msg ->
                     tvStatus.text = if (ok) "● Voice Match ON" else "● Ready"
                     Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
                 }
             } else {
-                tvStatus.text = "Testing Voice Match (2.2s)..."
+                tvStatus.text = "Testing Voice Match (1.8s)..."
                 VoiceMatchManager.verifyNow(this) { matched, pct, msg ->
                     tvStatus.text = if (matched) "● Matched ($pct%)" else "● No match ($pct%)"
                     Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
@@ -243,9 +286,9 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        // 4. Floating Orb
-        val orbNow = AssistantAccessibilityService.instance?.isBubbleVisible == true
-        addRow("Floating Orb", if (orbNow) "ON" else "OFF") { valueView ->
+        // 8. Dynamic Island Overlay
+        val islandNow = AssistantAccessibilityService.instance?.isBubbleVisible == true
+        addRow("Dynamic Island", if (islandNow) "ON" else "OFF") { valueView ->
             val s = AssistantAccessibilityService.instance
             if (s != null) {
                 val next = !s.isBubbleVisible
@@ -257,7 +300,13 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        // 5. Default Digital Assistant
+        // 9. Saved Reminders List
+        val remCount = ReminderScheduler.getAll(this).size
+        addRow("Saved Reminders", "$remCount active ↗") {
+            showRemindersDialog()
+        }
+
+        // 10. Default Digital Assistant
         addRow("Default Assistant", "Open ↗") {
             try {
                 startActivity(Intent(Settings.ACTION_VOICE_INPUT_SETTINGS))
@@ -266,12 +315,12 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        // 6. Accessibility Permissions
+        // 11. Accessibility Permissions
         addRow("Accessibility Service", "Open ↗") {
             startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
         }
 
-        // 7. Memory / Incognito
+        // 12. Memory / Incognito
         addRow("Memory", if (AssistantBrain.incognitoMode) "Incognito" else "ON") { valueView ->
             AssistantBrain.incognitoMode = !AssistantBrain.incognitoMode
             valueView.text = if (AssistantBrain.incognitoMode) "Incognito" else "ON"
@@ -282,12 +331,13 @@ class MainActivity : AppCompatActivity() {
             gravity = Gravity.CENTER
             setTextColor(Color.parseColor("#94A3B8"))
             textSize = 14f
-            setPadding(0, 18, 0, 4)
+            setPadding(0, 14, 0, 2)
             setOnClickListener { dialog.dismiss() }
         }
         container.addView(closeBtn)
 
-        dialog.setContentView(container)
+        outerScroll.addView(container)
+        dialog.setContentView(outerScroll)
         dialog.window?.setLayout(
             (resources.displayMetrics.widthPixels * 0.90).toInt(),
             ViewGroup.LayoutParams.WRAP_CONTENT
@@ -295,12 +345,163 @@ class MainActivity : AppCompatActivity() {
         dialog.show()
     }
 
-    override fun onNewIntent(intent: Intent) {
-        super.onNewIntent(intent)
-        handleAssistIntent(intent)
+    private fun showNicknameDialog(onSaved: (String) -> Unit) {
+        val d = Dialog(this)
+        d.requestWindowFeature(Window.FEATURE_NO_TITLE)
+        d.window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundResource(R.drawable.dialog_surface)
+            setPadding(44, 38, 44, 32)
+        }
+        val title = TextView(this).apply {
+            text = "Set Assistant Nickname"
+            setTextColor(Color.parseColor("#F8FAFC"))
+            textSize = 16f
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+            setPadding(0, 0, 0, 18)
+        }
+        val input = EditText(this).apply {
+            setText(VoiceMatchManager.getNickname(this@MainActivity))
+            hint = "e.g. Bestie, Maya, Jarvis"
+            setTextColor(Color.parseColor("#F8FAFC"))
+            setHintTextColor(Color.parseColor("#64748B"))
+            setBackgroundResource(R.drawable.pill_glass)
+            setPadding(32, 22, 32, 22)
+        }
+        val saveBtn = TextView(this).apply {
+            text = "Save Nickname"
+            gravity = Gravity.CENTER
+            setTextColor(Color.parseColor("#0D0F14"))
+            textSize = 14f
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+            setBackgroundResource(R.drawable.btn_send_circle)
+            setPadding(0, 22, 0, 22)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = 20 }
+            setOnClickListener {
+                val chosen = input.text.toString().trim().ifEmpty { "Bestie" }
+                VoiceMatchManager.setNickname(this@MainActivity, chosen)
+                onSaved(chosen)
+                Toast.makeText(this@MainActivity, "Wake name set to 'Hey $chosen'", Toast.LENGTH_SHORT).show()
+                d.dismiss()
+            }
+        }
+        box.addView(title)
+        box.addView(input)
+        box.addView(saveBtn)
+        d.setContentView(box)
+        d.window?.setLayout((resources.displayMetrics.widthPixels * 0.86).toInt(), ViewGroup.LayoutParams.WRAP_CONTENT)
+        d.show()
     }
 
-    private fun handleAssistIntent(intent: Intent?) {
+    private fun showRemindersDialog() {
+        val d = Dialog(this)
+        d.requestWindowFeature(Window.FEATURE_NO_TITLE)
+        d.window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundResource(R.drawable.dialog_surface)
+            setPadding(44, 38, 44, 32)
+        }
+        val title = TextView(this).apply {
+            text = "Saved Reminders"
+            setTextColor(Color.parseColor("#F8FAFC"))
+            textSize = 16f
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+            setPadding(0, 0, 0, 18)
+        }
+        box.addView(title)
+
+        val listContainer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        fun populate() {
+            listContainer.removeAllViews()
+            val items = ReminderScheduler.getAll(this)
+            if (items.isEmpty()) {
+                val empty = TextView(this).apply {
+                    text = "No upcoming reminders yet."
+                    setTextColor(Color.parseColor("#94A3B8"))
+                    textSize = 13f
+                    setPadding(0, 12, 0, 12)
+                }
+                listContainer.addView(empty)
+            } else {
+                for (item in items) {
+                    val row = LinearLayout(this).apply {
+                        orientation = LinearLayout.HORIZONTAL
+                        gravity = Gravity.CENTER_VERTICAL
+                        setBackgroundResource(R.drawable.pill_glass)
+                        setPadding(28, 20, 24, 20)
+                        layoutParams = LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.WRAP_CONTENT
+                        ).apply { bottomMargin = 12 }
+                    }
+                    val info = TextView(this).apply {
+                        text = "${item.timeLabel}\n${item.message}"
+                        setTextColor(Color.parseColor("#E2E8F0"))
+                        textSize = 13f
+                        layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                    }
+                    val del = TextView(this).apply {
+                        text = "Delete"
+                        setTextColor(Color.parseColor("#FCA5A5"))
+                        textSize = 12f
+                        setTypeface(typeface, android.graphics.Typeface.BOLD)
+                        setPadding(20, 10, 8, 10)
+                        setOnClickListener {
+                            ReminderScheduler.delete(this@MainActivity, item.id)
+                            populate()
+                        }
+                    }
+                    row.addView(info)
+                    row.addView(del)
+                    listContainer.addView(row)
+                }
+            }
+        }
+        populate()
+        box.addView(listContainer)
+
+        val close = TextView(this).apply {
+            text = "Close"
+            gravity = Gravity.CENTER
+            setTextColor(Color.parseColor("#94A3B8"))
+            textSize = 14f
+            setPadding(0, 16, 0, 2)
+            setOnClickListener { d.dismiss() }
+        }
+        box.addView(close)
+
+        d.setContentView(box)
+        d.window?.setLayout((resources.displayMetrics.widthPixels * 0.88).toInt(), ViewGroup.LayoutParams.WRAP_CONTENT)
+        d.show()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handleIncomingIntent(intent)
+    }
+
+    private fun handleIncomingIntent(intent: Intent?) {
+        if (intent?.getBooleanExtra("unlock_and_run", false) == true) {
+            intent.removeExtra("unlock_and_run")
+            val km = getSystemService(KEYGUARD_SERVICE) as? KeyguardManager
+            if (km != null && km.isKeyguardLocked && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                km.requestDismissKeyguard(this, object : KeyguardManager.KeyguardDismissCallback() {
+                    override fun onDismissSucceeded() {
+                        AppLauncher.runPendingUnlockAction()
+                    }
+                })
+            } else {
+                AppLauncher.runPendingUnlockAction()
+            }
+            return
+        }
         if (intent?.action == Intent.ACTION_ASSIST) {
             val s = AssistantAccessibilityService.instance
             if (s != null) {
@@ -330,7 +531,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun setupChips() {
-        listOf("Pause music", "Next song", "Remind me 10 AM meeting", "Flirt with me").forEach { label ->
+        listOf("Morning briefing", "Flashlight on", "Play Kesariya on YouTube", "Battery check", "Flirt with me").forEach { label ->
             val c = TextView(this).apply {
                 text = label
                 setTextColor(Color.parseColor("#CBD5E1"))
@@ -403,6 +604,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun setupSpeechRecognizer() {
+        if (!SpeechRecognizer.isRecognitionAvailable(this)) return
         speechRecognizer = SpeechRecognizer.createSpeechRecognizer(this)
         speechRecognizer?.setRecognitionListener(object : RecognitionListener {
             override fun onReadyForSpeech(p: Bundle?) { tvStatus.text = "Listening..."; startOrbPulse() }
@@ -423,11 +625,15 @@ class MainActivity : AppCompatActivity() {
 
     private fun startListening() {
         AssistantBrain.stopSpeaking()
-        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE, AssistantBrain.currentMicLang)
+        try {
+            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE, AssistantBrain.currentMicLang)
+            }
+            speechRecognizer?.startListening(intent)
+        } catch (_: Exception) {
+            Toast.makeText(this, "Speech recognition unavailable", Toast.LENGTH_SHORT).show()
         }
-        speechRecognizer?.startListening(intent)
     }
 
     private fun refreshHdButton() {
@@ -445,7 +651,7 @@ class MainActivity : AppCompatActivity() {
     override fun onDestroy() {
         super.onDestroy()
         pulseAnim?.cancel()
-        speechRecognizer?.destroy()
+        try { speechRecognizer?.destroy() } catch (_: Exception) {}
         AssistantBrain.stopSpeaking()
     }
 }

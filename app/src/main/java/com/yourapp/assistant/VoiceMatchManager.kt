@@ -9,8 +9,8 @@ import android.media.MediaRecorder
 import android.os.Handler
 import android.os.Looper
 import androidx.core.content.ContextCompat
+import java.util.Locale
 import kotlin.math.PI
-import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.log10
 import kotlin.math.sin
@@ -20,13 +20,49 @@ object VoiceMatchManager {
     private const val PREFS = "bestie_voice_match"
     private const val KEY_PROFILE = "voiceprint_vec"
     private const val KEY_ENABLED = "voice_match_enabled"
+    private const val KEY_NICKNAME = "assistant_nickname"
     private const val SAMPLE_RATE = 16000
     private const val NUM_BANDS = 16
-    private const val MATCH_THRESHOLD = 0.78
+    private const val MATCH_THRESHOLD = 0.76
 
     private val mainHandler = Handler(Looper.getMainLooper())
     @Volatile var isRecording = false
         private set
+
+    fun getNickname(context: Context): String {
+        val raw = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getString(KEY_NICKNAME, "Bestie") ?: "Bestie"
+        return raw.trim().ifEmpty { "Bestie" }
+    }
+
+    fun setNickname(context: Context, nickname: String) {
+        val clean = nickname.trim().ifEmpty { "Bestie" }
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putString(KEY_NICKNAME, clean)
+            .apply()
+    }
+
+    fun getWakeWords(context: Context): List<String> {
+        val nick = getNickname(context).lowercase(Locale.ROOT)
+        return listOf(
+            "hey $nick",
+            "ok $nick",
+            "oye $nick",
+            "hi $nick",
+            "hello $nick",
+            "suno $nick",
+            nick,
+            "hey bestie",
+            "bestie",
+            "suno",
+            "हे $nick",
+            "हे बेस्टी",
+            "बेस्टी",
+            "ओके बेस्टी",
+            "सुनो",
+            "हे बेस्टि"
+        ).distinct()
+    }
 
     fun isEnrolled(context: Context): Boolean =
         !context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_PROFILE, null).isNullOrBlank()
@@ -39,7 +75,12 @@ object VoiceMatchManager {
     }
 
     fun clearProfile(context: Context) {
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().clear().apply()
+        val nick = getNickname(context)
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .remove(KEY_PROFILE)
+            .putBoolean(KEY_ENABLED, false)
+            .putString(KEY_NICKNAME, nick)
+            .apply()
     }
 
     fun enroll(
@@ -47,23 +88,24 @@ object VoiceMatchManager {
         durationMs: Long = 2600L,
         onDone: (Boolean, String) -> Unit
     ) {
+        val nick = getNickname(context)
         recordAndExtract(context, durationMs) { vec, err ->
             if (vec == null) {
                 onDone(false, err ?: "Couldn't hear your voice. Speak louder & try again.")
             } else {
-                val encoded = vec.joinToString(",") { String.format(java.util.Locale.US, "%.5f", it) }
+                val encoded = vec.joinToString(",") { String.format(Locale.US, "%.5f", it) }
                 context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
                     .putString(KEY_PROFILE, encoded)
                     .putBoolean(KEY_ENABLED, true)
                     .apply()
-                onDone(true, "Voice Match saved! Say 'Hey Bestie' clearly.")
+                onDone(true, "Voice Match saved! Say 'Hey $nick' clearly.")
             }
         }
     }
 
     fun verifyNow(
         context: Context,
-        durationMs: Long = 2200L,
+        durationMs: Long = 1800L,
         onResult: (Boolean, Int, String) -> Unit
     ) {
         val saved = loadProfile(context)
@@ -164,7 +206,7 @@ object VoiceMatchManager {
             if (i > 0 && ((samples[i] >= 0) != (samples[i - 1] >= 0))) zcr++
         }
         val rms = sqrt(rmsSum / len)
-        if (rms < 0.012) return null
+        if (rms < 0.010) return null
 
         val frameSize = 512
         val hop = 256
@@ -178,8 +220,7 @@ object VoiceMatchManager {
                 val x = samples[start + i] / 32768.0
                 frameEnergy += x * x
             }
-            // Only use voiced/active frames
-            if (sqrt(frameEnergy / frameSize) > rms * 0.65) {
+            if (sqrt(frameEnergy / frameSize) > rms * 0.6) {
                 for (b in 0 until NUM_BANDS) {
                     val freq = bandFreqs[b]
                     val w = 2.0 * PI * freq / SAMPLE_RATE
@@ -206,7 +247,6 @@ object VoiceMatchManager {
         for (b in 0 until NUM_BANDS) {
             out[b] = log10(1.0 + (bands[b] / frames))
         }
-        // Normalize band shape so volume differences matter less
         var bandNorm = 0.0
         for (b in 0 until NUM_BANDS) bandNorm += out[b] * out[b]
         val d = sqrt(bandNorm).coerceAtLeast(1e-6)
@@ -220,8 +260,8 @@ object VoiceMatchManager {
     private fun estimateNormalizedPitch(samples: ShortArray, len: Int): Double {
         val window = minOf(len, 2048)
         val start = (len - window) / 2
-        val minLag = SAMPLE_RATE / 400 // 400 Hz
-        val maxLag = SAMPLE_RATE / 75  // 75 Hz
+        val minLag = SAMPLE_RATE / 400
+        val maxLag = SAMPLE_RATE / 75
         var bestLag = minLag
         var bestCorr = -1.0
         for (lag in minLag..minOf(maxLag, window / 2)) {
