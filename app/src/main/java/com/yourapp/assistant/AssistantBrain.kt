@@ -86,10 +86,11 @@ object AssistantBrain {
 
     private fun redactSensitive(input: String): String {
         return input
-                     .replace(Regex("\\b\\d{4}[ -]?\\d{4}[ -]?\\d{4}\\b"), "[ID_REDACTED]")
+            .replace(Regex("\\b\\d{4}[ -]?\\d{4}[ -]?\\d{4}\\b"), "[ID_REDACTED]")
             .replace(Regex("\\b\\d{10,16}\\b"), "[NUM_REDACTED]")
             .replace(Regex("\\b(?:otp|pin)\\s*\\d{4,6}\\b", RegexOption.IGNORE_CASE), "[SECRET_REDACTED]")
     }
+
     fun askAndAct(context: Context, rawUserText: String, onDone: () -> Unit = {}) {
         onLogUpdate?.invoke("You: $rawUserText")
         val safeText = redactSensitive(rawUserText)
@@ -121,7 +122,7 @@ object AssistantBrain {
             {
               "reply": "what you say aloud",
               "language": "$currentMicLang",
-              "action": "none | open_app | make_call | whatsapp_send | whatsapp_auto_send | type_text | play_youtube | play_spotify | media_play_pause | media_pause | media_play | media_next | media_prev | set_alarm | set_reminder",
+              "action": "none | open_app | make_call | whatsapp_auto_send | type_text | play_youtube | play_spotify | media_play_pause | media_pause | media_play | media_next | media_prev | set_alarm | set_reminder", (Always use whatsapp_auto_send when user asks to send a WhatsApp message.)
               "query": "app name for open_app, contact name for make_call/whatsapp_send/whatsapp_auto_send, song name for play_youtube/play_spotify, HH:MM for set_alarm, YYYY-MM-DD HH:MM for set_reminder, else empty",
               "text_to_type": "exact message for whatsapp/type_text, or reminder text for set_reminder, else empty",
               "memory_to_save": "short enduring fact about user if shared, else empty"
@@ -188,7 +189,8 @@ object AssistantBrain {
     }
 
     fun speakDirect(context: Context, text: String, onDone: () -> Unit = {}) {
-        if (OfflineVoiceEngine.speak(context, text, onDone)) return
+        val langKey = OfflineVoiceEngine.normalizeLang(currentMicLang)
+        if (OfflineVoiceEngine.speak(context, text, langKey, onDone)) return
         if (!ttsReady) { onDone(); return }
         tts?.setPitch(1.12f)
         tts?.setSpeechRate(0.95f)
@@ -197,7 +199,8 @@ object AssistantBrain {
 
     private fun speakResponse(response: BrainResponse, onDone: () -> Unit) {
         val ctx = appContext
-        if (ctx != null && response.language.startsWith("hi") && OfflineVoiceEngine.speak(ctx, response.reply) {
+        val langKey = OfflineVoiceEngine.normalizeLang(response.language)
+        if (ctx != null && !response.language.startsWith("mr") && OfflineVoiceEngine.speak(ctx, response.reply, langKey) {
                 onSpeakDone?.invoke()
                 onDone()
             }) {
@@ -239,16 +242,23 @@ object AssistantBrain {
                         putExtra(AlarmClock.EXTRA_MINUTES, parts[1].toIntOrNull() ?: 0)
                         addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
                     }
-                    context.startActivity(intent)
+                    try {
+                        context.startActivity(intent)
+                    } catch (_: Exception) {
+                        Toast.makeText(context, "Couldn't open Clock app.", Toast.LENGTH_SHORT).show()
+                    }
                 }
             }
             "whatsapp_auto_send" -> {
                 AppLauncher.sendWhatsApp(context, response.textToType, response.query, autoSend = true)
             }
-            "whatsapp_send", "type_text" -> {
+            "whatsapp_send" -> {
+                AppLauncher.sendWhatsApp(context, response.textToType, response.query, autoSend = true)
+            }
+            "type_text" -> {
                 val typed = AssistantAccessibilityService.instance?.typeTextInActiveField(response.textToType) ?: false
                 if (!typed) {
-                    AppLauncher.sendWhatsApp(context, response.textToType, response.query, autoSend = false)
+                    Toast.makeText(context, "Tap an input box first to type.", Toast.LENGTH_SHORT).show()
                 }
             }
         }

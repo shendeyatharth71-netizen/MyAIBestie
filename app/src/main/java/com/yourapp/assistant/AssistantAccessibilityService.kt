@@ -26,7 +26,10 @@ class AssistantAccessibilityService : AccessibilityService() {
 
     companion object {
         var instance: AssistantAccessibilityService? = null
-        var pendingAutoSend: Boolean = false
+        @Volatile var pendingAutoSendUntil: Long = 0L
+        fun armAutoSend(windowMs: Long = 10_000L) {
+            pendingAutoSendUntil = System.currentTimeMillis() + windowMs
+        }
         private val WAKE_WORDS = listOf("hey bestie", "bestie", "ok bestie", "suno")
         private val BYE_WORDS = listOf("bye", "goodbye", "bye bestie", "chalo bye", "hide bubble")
     }
@@ -48,14 +51,23 @@ class AssistantAccessibilityService : AccessibilityService() {
         setupSpeechRecognizer()
     }
 
+    private var autoSendScheduled = false
+
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         val pkg = event?.packageName?.toString() ?: return
-        if (pendingAutoSend && pkg.contains("whatsapp")) {
-            mainHandler.postDelayed({
-                if (pendingAutoSend && clickWhatsAppSend()) {
-                    pendingAutoSend = false
-                }
-            }, 900L)
+        if (System.currentTimeMillis() < pendingAutoSendUntil && pkg.contains("whatsapp") && !autoSendScheduled) {
+            autoSendScheduled = true
+            val delays = listOf(700L, 1400L, 2200L, 3200L)
+            delays.forEach { delay ->
+                mainHandler.postDelayed({
+                    if (System.currentTimeMillis() < pendingAutoSendUntil && clickWhatsAppSend()) {
+                        pendingAutoSendUntil = 0L
+                        autoSendScheduled = false
+                    } else if (delay == delays.last()) {
+                        autoSendScheduled = false
+                    }
+                }, delay)
+            }
         }
     }
 
@@ -213,7 +225,14 @@ class AssistantAccessibilityService : AccessibilityService() {
     fun clickWhatsAppSend(): Boolean {
         val root = rootInActiveWindow ?: return false
         val btn = root.findAccessibilityNodeInfosByViewId("com.whatsapp:id/send").firstOrNull()
-            ?: findNodeByDescription(root, "Send") ?: return false
+            ?: root.findAccessibilityNodeInfosByViewId("com.whatsapp.w4b:id/send").firstOrNull()
+            ?: findNodeByDescription(root, "Send")
+            ?: findNodeByDescription(root, "भेजें")
+            ?: findNodeByDescription(root, "पाठवा")
+            ?: return false
+        if (btn.isClickable && btn.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return true
+        val parent = btn.parent
+        if (parent != null && parent.isClickable && parent.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return true
         return btn.performAction(AccessibilityNodeInfo.ACTION_CLICK)
     }
 
@@ -227,7 +246,8 @@ class AssistantAccessibilityService : AccessibilityService() {
     }
 
     private fun findNodeByDescription(node: AccessibilityNodeInfo, desc: String): AccessibilityNodeInfo? {
-        if (node.contentDescription?.toString()?.equals(desc, ignoreCase = true) == true && node.isClickable) return node
+        val cd = node.contentDescription?.toString()
+        if (cd != null && cd.equals(desc, ignoreCase = true) && (node.isClickable || node.parent?.isClickable == true)) return node
         for (i in 0 until node.childCount) {
             val found = node.getChild(i)?.let { findNodeByDescription(it, desc) }
             if (found != null) return found

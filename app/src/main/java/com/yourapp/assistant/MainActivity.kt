@@ -36,6 +36,9 @@ class MainActivity : AppCompatActivity() {
     private lateinit var chatScroll: ScrollView
     private lateinit var btnTalk: TextView
     private lateinit var orbRing: View
+    private lateinit var btnHdVoice: TextView
+    private lateinit var btnVoiceMatch: TextView
+    private lateinit var btnSetDefault: TextView
     private lateinit var btnLang: TextView
     private lateinit var btnIncognito: TextView
     private lateinit var btnWake: TextView
@@ -69,6 +72,9 @@ class MainActivity : AppCompatActivity() {
         chatScroll = findViewById(R.id.chatScroll)
         btnTalk = findViewById(R.id.btnTalk)
         orbRing = findViewById(R.id.orbRing)
+        btnHdVoice = findViewById(R.id.btnHdVoice)
+        btnVoiceMatch = findViewById(R.id.btnVoiceMatch)
+        btnSetDefault = findViewById(R.id.btnSetDefault)
         btnLang = findViewById(R.id.btnLang)
         btnIncognito = findViewById(R.id.btnIncognito)
         btnWake = findViewById(R.id.btnWake)
@@ -97,10 +103,93 @@ class MainActivity : AppCompatActivity() {
 
         setupSpeechRecognizer()
 
+
+        refreshVoiceMatchButton()
+        btnVoiceMatch.setOnClickListener {
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                requestNeededPermissions()
+                return@setOnClickListener
+            }
+            speechRecognizer?.cancel()
+            AssistantBrain.stopSpeaking()
+            if (!VoiceMatchManager.isEnrolled(this)) {
+                tvStatus.text = "Say 'Hey Bestie' (recording 2.6s)..."
+                btnVoiceMatch.text = "Listening…"
+                VoiceMatchManager.enroll(this) { ok, msg ->
+                    refreshVoiceMatchButton()
+                    tvStatus.text = if (ok) "● Voice Match ON" else "● Ready for you"
+                    Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+                }
+            } else {
+                tvStatus.text = "Testing Voice Match (2.2s)..."
+                btnVoiceMatch.text = "Listening…"
+                VoiceMatchManager.verifyNow(this) { matched, pct, msg ->
+                    refreshVoiceMatchButton()
+                    tvStatus.text = if (matched) "● Voice matched ($pct%)" else "● No match ($pct%)"
+                    Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+        btnVoiceMatch.setOnLongClickListener {
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                requestNeededPermissions()
+                return@setOnLongClickListener true
+            }
+            speechRecognizer?.cancel()
+            AssistantBrain.stopSpeaking()
+            tvStatus.text = "Re-enrolling Voice Match (2.6s)..."
+            btnVoiceMatch.text = "Listening…"
+            VoiceMatchManager.enroll(this) { ok, msg ->
+                refreshVoiceMatchButton()
+                tvStatus.text = if (ok) "● Voice Match updated" else "● Ready for you"
+                Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+            }
+            true
+        }
+        refreshHdButton()
+        btnSetDefault.setOnClickListener {
+            try {
+                startActivity(Intent(Settings.ACTION_VOICE_INPUT_SETTINGS))
+            } catch (_: Exception) {
+                startActivity(Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS))
+            }
+            Toast.makeText(this, "Select 'My AI Bestie' as Digital assistant app", Toast.LENGTH_LONG).show()
+        }
+
+        btnHdVoice.setOnClickListener {
+            val langKey = OfflineVoiceEngine.normalizeLang(AssistantBrain.currentMicLang)
+            if (OfflineVoiceEngine.isModelInstalled(this, langKey)) {
+                val sample = if (langKey == "hi") "नमस्ते! मेरी नई एचडी आवाज़ अब चालू है।" else "Hey! My new HD neural voice is active."
+                OfflineVoiceEngine.speak(this, sample, langKey) {}
+                Toast.makeText(this, "HD Voice is already active!", Toast.LENGTH_SHORT).show()
+                return@setOnClickListener
+            }
+            if (OfflineVoiceEngine.isDownloading) {
+                Toast.makeText(this, "HD Voice is downloading...", Toast.LENGTH_SHORT).show()
+                return@setOnClickListener
+            }
+            btnHdVoice.text = "Downloading…"
+            tvStatus.text = "Downloading HD voice..."
+            OfflineVoiceEngine.downloadVoice(
+                context = this,
+                langKey = langKey,
+                onProgress = { msg -> tvStatus.text = msg },
+                onComplete = { ok, msg ->
+                    refreshHdButton()
+                    tvStatus.text = if (ok) "● HD Voice ready" else "● Ready for you"
+                    Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+                    if (ok) {
+                        val sample = if (langKey == "hi") "नमस्ते! अब मैं अपनी नई आवाज़ में बोल रही हूँ।" else "Hey bestie! My new HD voice is ready."
+                        OfflineVoiceEngine.speak(this, sample, langKey) {}
+                    }
+                }
+            )
+        }
         btnLang.setOnClickListener {
             langIndex = (langIndex + 1) % langs.size
             AssistantBrain.currentMicLang = langs[langIndex].first
             btnLang.text = langs[langIndex].second
+            refreshHdButton()
         }
         btnIncognito.setOnClickListener {
             AssistantBrain.incognitoMode = !AssistantBrain.incognitoMode
@@ -278,6 +367,30 @@ class MainActivity : AppCompatActivity() {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE, AssistantBrain.currentMicLang)
         }
         speechRecognizer?.startListening(intent)
+    }
+
+
+
+    private fun refreshVoiceMatchButton() {
+        if (VoiceMatchManager.isEnrolled(this)) {
+            btnVoiceMatch.text = "Voice Match ✓"
+            btnVoiceMatch.setTextColor(Color.parseColor("#6EE7B7"))
+        } else {
+            btnVoiceMatch.text = "Voice Match"
+            btnVoiceMatch.setTextColor(Color.parseColor("#C4B5FD"))
+        }
+    }
+
+    private fun refreshHdButton() {
+        val langKey = OfflineVoiceEngine.normalizeLang(AssistantBrain.currentMicLang)
+        val installed = OfflineVoiceEngine.isModelInstalled(this, langKey)
+        if (installed) {
+            btnHdVoice.text = "HD Voice ✓"
+            btnHdVoice.setTextColor(Color.parseColor("#6EE7B7"))
+        } else {
+            btnHdVoice.text = "HD Voice ↓"
+            btnHdVoice.setTextColor(Color.parseColor("#93C5FD"))
+        }
     }
 
     override fun onDestroy() {

@@ -23,71 +23,103 @@ import java.util.Locale
 
 object AppLauncher {
 
+    private fun safeStart(context: Context, intent: Intent): Boolean {
+        return try {
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            context.startActivity(intent)
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun toast(context: Context, msg: String) {
+        Handler(Looper.getMainLooper()).post {
+            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+        }
+    }
+
     fun controlMedia(context: Context, keyCode: Int) {
-        val am = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
-        val now = SystemClock.uptimeMillis()
-        am.dispatchMediaKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_DOWN, keyCode, 0))
-        am.dispatchMediaKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_UP, keyCode, 0))
+        try {
+            val am = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+            val now = SystemClock.uptimeMillis()
+            am.dispatchMediaKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_DOWN, keyCode, 0))
+            am.dispatchMediaKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_UP, keyCode, 0))
+        } catch (_: Exception) {
+            toast(context, "Couldn't control media right now.")
+        }
     }
 
     fun callContact(context: Context, contactName: String) {
         runAfterUnlock(context) {
             val phone = findPhoneNumber(context, contactName.trim())
             if (phone == null) {
-                Handler(Looper.getMainLooper()).post {
-                    Toast.makeText(context, "Contact not found: $contactName", Toast.LENGTH_SHORT).show()
-                }
+                toast(context, "Contact not found: $contactName")
                 return@runAfterUnlock
             }
             val hasCall = ContextCompat.checkSelfPermission(context, Manifest.permission.CALL_PHONE) == PackageManager.PERMISSION_GRANTED
             val action = if (hasCall) Intent.ACTION_CALL else Intent.ACTION_DIAL
-            val intent = Intent(action, Uri.parse("tel:+$phone")).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            context.startActivity(intent)
+            val ok = safeStart(context, Intent(action, Uri.parse("tel:+$phone")))
+            if (!ok) toast(context, "Couldn't open Phone app.")
         }
     }
 
     fun playYouTube(context: Context, query: String) {
+        val clean = query.trim().ifEmpty { "trending music" }
         runAfterUnlock(context) {
-            try {
-                val intent = Intent(MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH).apply {
-                    setPackage("com.google.android.youtube")
-                    putExtra(MediaStore.EXTRA_MEDIA_FOCUS, "vnd.android.cursor.item/*")
-                    putExtra(SearchManager.QUERY, query)
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                }
-                context.startActivity(intent)
-            } catch (e: Exception) {
-                val fallback = Intent(
-                    Intent.ACTION_VIEW,
-                    Uri.parse("https://www.youtube.com/results?search_query=${Uri.encode(query)}")
-                ).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
-                context.startActivity(fallback)
+            val ytMusic = Intent(MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH).apply {
+                setPackage("com.google.android.apps.youtube.music")
+                putExtra(MediaStore.EXTRA_MEDIA_FOCUS, "vnd.android.cursor.item/*")
+                putExtra(SearchManager.QUERY, clean)
+            }
+            val yt = Intent(MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH).apply {
+                setPackage("com.google.android.youtube")
+                putExtra(MediaStore.EXTRA_MEDIA_FOCUS, "vnd.android.cursor.item/*")
+                putExtra(SearchManager.QUERY, clean)
+            }
+            val ytWeb = Intent(
+                Intent.ACTION_VIEW,
+                Uri.parse("https://www.youtube.com/results?search_query=${Uri.encode(clean)}")
+            )
+            if (safeStart(context, ytMusic)) return@runAfterUnlock
+            if (safeStart(context, yt)) return@runAfterUnlock
+            if (!safeStart(context, ytWeb)) {
+                toast(context, "Couldn't open YouTube for: $clean")
             }
         }
     }
 
     fun playSpotify(context: Context, query: String) {
+        val clean = query.trim().ifEmpty { "top hits" }
         runAfterUnlock(context) {
-            try {
-                val intent = Intent(MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH).apply {
-                    setPackage("com.spotify.music")
-                    putExtra(SearchManager.QUERY, query)
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                }
-                context.startActivity(intent)
-            } catch (e: Exception) {
-                val fallback = Intent(
-                    Intent.ACTION_VIEW,
-                    Uri.parse("spotify:search:${Uri.encode(query)}")
-                ).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
-                context.startActivity(fallback)
+            val playSearch = Intent(MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH).apply {
+                setPackage("com.spotify.music")
+                putExtra(MediaStore.EXTRA_MEDIA_FOCUS, "vnd.android.cursor.item/*")
+                putExtra(SearchManager.QUERY, clean)
+                putExtra(SearchManager.USER_QUERY, clean)
             }
+            if (safeStart(context, playSearch)) return@runAfterUnlock
+
+            val spotifyDeepLink = Intent(
+                Intent.ACTION_VIEW,
+                Uri.parse("spotify:search:${Uri.encode(clean)}")
+            ).apply {
+                setPackage("com.spotify.music")
+            }
+            if (safeStart(context, spotifyDeepLink)) return@runAfterUnlock
+
+            val spotifyWeb = Intent(
+                Intent.ACTION_VIEW,
+                Uri.parse("https://open.spotify.com/search/${Uri.encode(clean)}")
+            )
+            if (safeStart(context, spotifyWeb)) return@runAfterUnlock
+
+            // Final safe fallback to YouTube so the app never crashes
+            playYouTube(context, clean)
         }
     }
 
-    fun sendWhatsApp(context: Context, text: String, contactName: String = "", autoSend: Boolean = false) {
+    fun sendWhatsApp(context: Context, text: String, contactName: String = "", autoSend: Boolean = true) {
         runAfterUnlock(context) {
             val cleanName = contactName.trim()
             val phone = if (cleanName.isNotEmpty()) findPhoneNumber(context, cleanName) else null
@@ -95,22 +127,25 @@ object AppLauncher {
                 "whatsapp://send?phone=$phone&text=${Uri.encode(text)}"
             } else {
                 if (cleanName.isNotEmpty()) {
-                    Handler(Looper.getMainLooper()).post {
-                        Toast.makeText(context, "Contact '$cleanName' not found — pick chat", Toast.LENGTH_SHORT).show()
-                    }
+                    toast(context, "Contact '$cleanName' not found — pick chat")
                 }
                 "whatsapp://send?text=${Uri.encode(text)}"
             }
             if (autoSend && phone != null) {
-                AssistantAccessibilityService.pendingAutoSend = true
+                AssistantAccessibilityService.armAutoSend()
             }
-            try {
-                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
-                    setPackage("com.whatsapp")
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                }
-                context.startActivity(intent)
-            } catch (e: Exception) {
+            val waIntent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+                setPackage("com.whatsapp")
+            }
+            if (safeStart(context, waIntent)) return@runAfterUnlock
+
+            val w4bIntent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+                setPackage("com.whatsapp.w4b")
+            }
+            if (safeStart(context, w4bIntent)) return@runAfterUnlock
+
+            val anyWa = Intent(Intent.ACTION_VIEW, Uri.parse(url))
+            if (!safeStart(context, anyWa)) {
                 openApp(context, "whatsapp")
             }
         }
@@ -166,9 +201,7 @@ object AppLauncher {
                 }
             }
 
-            if (launchIntent != null) {
-                launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                context.startActivity(launchIntent)
+            if (launchIntent != null && safeStart(context, launchIntent)) {
                 return@runAfterUnlock
             }
 
@@ -178,14 +211,10 @@ object AppLauncher {
                 target.contains("phone") || target.contains("dial") -> Intent(Intent.ACTION_DIAL)
                 else -> null
             }
-            if (fallback != null) {
-                fallback.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                context.startActivity(fallback)
-            } else {
-                Handler(Looper.getMainLooper()).post {
-                    Toast.makeText(context, "App not found: $rawName", Toast.LENGTH_SHORT).show()
-                }
+            if (fallback != null && safeStart(context, fallback)) {
+                return@runAfterUnlock
             }
+            toast(context, "App not found: $rawName")
         }
     }
 
